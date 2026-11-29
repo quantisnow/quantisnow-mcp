@@ -190,6 +190,7 @@ ${bold("Data feeds", tty)}
   feeds river-levels KAUB                   Newest reading per key (comma-separate keys, or leave out)
   feeds river-levels KAUB --days 7          One key over time (up to 30 days)
   feeds river-levels --date 2026-11-28      Links to a full day as gzip NDJSON
+  feeds funding-liquidations --follow       Live: each new record as it arrives (--json for one line each)
 
 ${bold("Account", tty)}
   usage                                     Plan, calls left, credits (free, never counts as a call)
@@ -417,6 +418,52 @@ function feedRow(r) {
   return `${bold(String(r.key), tty)}  ${dim(String(r.ts ?? ""), tty)}\n  ${parts.length > 400 ? parts.slice(0, 400) + "..." : parts}`;
 }
 
+// Follows /v1/feeds/<slug>/stream: prints each record as it arrives and
+// reconnects from the last id when a connection ends. Ctrl-C to stop.
+async function followFeed(key, slug, keys, flags) {
+  let after = null;
+  for (;;) {
+    const q = new URLSearchParams({ ...(keys ? { key: keys } : {}), ...(after ? { after } : {}) });
+    let res;
+    try {
+      res = await fetch(`${API}/feeds/${encodeURIComponent(slug)}/stream?${q}`, { headers: { authorization: `Bearer ${key}`, accept: "text/event-stream", "user-agent": UA } });
+    } catch (err) {
+      process.stderr.write(dim(`Connection failed (${err.message}), retrying in 5s\n`, process.stderr.isTTY));
+      await new Promise((r) => setTimeout(r, 5000));
+      continue;
+    }
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        msg = (await res.json())?.error?.message ?? msg;
+      } catch {
+        /* not JSON */
+      }
+      fail(msg);
+    }
+    if (!after) process.stderr.write(dim(`Following ${slug}. Ctrl-C to stop.\n`, process.stderr.isTTY));
+    const dec = new TextDecoder();
+    let buf = "";
+    let id = null;
+    let event = null;
+    for await (const chunk of res.body) {
+      buf += dec.decode(chunk, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i).replace(/\r$/, "");
+        buf = buf.slice(i + 1);
+        if (line.startsWith("id: ")) id = line.slice(4);
+        else if (line.startsWith("event: ")) event = line.slice(7);
+        else if (line.startsWith("data: ") && event === "record") {
+          const rec = JSON.parse(line.slice(6));
+          process.stdout.write(flags.json ? JSON.stringify(rec) + "\n" : feedRow(rec) + "\n\n");
+          if (id) after = id;
+        } else if (line === "") event = null;
+      }
+    }
+  }
+}
+
 // quantisnow feeds                       list every feed
 // quantisnow feeds <slug> [key,key]      newest record per key
 // quantisnow feeds <slug> <key> --days 7 one key over time
@@ -436,6 +483,7 @@ async function feeds(flags, pos) {
       return void process.stdout.write(dim(`\nnpx quantisnow feeds <slug> for the newest readings. Pages: ${SITE}/data-feeds\n`, tty));
     }
     const s = encodeURIComponent(slug);
+    if (flags.follow) return await followFeed(key, slug, keys, flags);
     if (typeof flags.date === "string") {
       const { json } = await get(`feeds/${s}/history?date=${encodeURIComponent(flags.date)}`);
       if (flags.json) return void process.stdout.write(JSON.stringify(json, null, 2) + "\n");
@@ -592,7 +640,7 @@ async function mcpInstall(flags, pos) {
 
 // ---- Main ----
 
-const BOOLS = ["json", "help", "sells", "all", "annual", "newest", "print", "noLinks", "noBrowser", "showQuery", "form144", "version", "paste", "oauth"];
+const BOOLS = ["follow", "json", "help", "sells", "all", "annual", "newest", "print", "noLinks", "noBrowser", "showQuery", "form144", "version", "paste", "oauth"];
 
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
