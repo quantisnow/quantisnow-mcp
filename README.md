@@ -122,6 +122,7 @@ npx quantisnow feeds                                # every feed
 npx quantisnow feeds river-levels KAUB,MAXAU        # newest reading per gauge
 npx quantisnow feeds river-levels KAUB --days 7     # one key over a week
 npx quantisnow feeds river-levels --date 2026-11-28 # links to the full day, gzip NDJSON
+npx quantisnow feeds funding-liquidations --follow  # live, each record as it arrives
 ```
 
 Add `--json` to any command to get the raw response for `jq`, `-n 50` for more rows, and `--show-query` on the shortcut commands to see the query they send.
