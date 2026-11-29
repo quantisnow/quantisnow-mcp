@@ -2,7 +2,7 @@
 // output formatting, SSE parsing and MCP client configs. No I/O here, so
 // everything is covered by test/lib.test.mjs.
 
-export const SITE = "https://www.quantisnow.com";
+export const SITE = process.env.QUANTISNOW_SITE || "https://www.quantisnow.com";
 export const API = `${SITE}/api/v1`;
 export const MCP_URL = `${API}/mcp`;
 export const KEYS_URL = `${SITE}/sec-api/keys`;

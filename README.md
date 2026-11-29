@@ -61,6 +61,10 @@ This repo is also a Cursor plugin: `.cursor-plugin/plugin.json` is the manifest 
 | `search` | Query a dataset with Lucene-style syntax: `ticker:NVDA AND formType:4`, ranges like `filedAt:[2026-01-01 TO 2026-03-31]`, comparisons like `field:>1000000`. |
 | `full_text_search` | Words and "quoted phrases" inside filing text and exhibits, with the same field filters. |
 | `describe_dataset` | The fields, types and example queries for one dataset. |
+| `list_data_feeds` | Every data feed: river levels, power prices, prediction market books, fund flows and more. |
+| `data_feed_latest` | The newest record for each key in a feed. |
+| `data_feed_series` | One key over the last 1 to 30 days. |
+| `data_feed_history` | Links to one day's full history as gzip NDJSON. |
 
 Datasets: SEC filings (all form types), Form 3/4/5 and 144 insider trades, 8-K events by item, 13D/13G beneficial ownership, 13F holdings, XBRL financial statements, and House members' periodic transaction reports. Every result links to its Quantisnow page and the filing on sec.gov.
 
@@ -109,6 +113,15 @@ npx quantisnow query 13f/holdings "manager.cik:0001067983 AND period:2026-09-30"
 # Cut any search by company size or sector
 npx quantisnow query insider-trades "transactionCodes:P AND filedAt:[2026-10-25 TO 2026-11-24] AND issuer.marketCap:<300000000" --sort purchased.valueUsd:desc
 npx quantisnow query 8-k/events 'items.item:"4.01" AND sector:"Health Care"'
+```
+
+Data feeds ([quantisnow.com/data-feeds](https://www.quantisnow.com/data-feeds)) come with Premium and Business plans:
+
+```bash
+npx quantisnow feeds                                # every feed
+npx quantisnow feeds river-levels KAUB,MAXAU        # newest reading per gauge
+npx quantisnow feeds river-levels KAUB --days 7     # one key over a week
+npx quantisnow feeds river-levels --date 2026-11-28 # links to the full day, gzip NDJSON
 ```
 
 Add `--json` to any command to get the raw response for `jq`, `-n 50` for more rows, and `--show-query` on the shortcut commands to see the query they send.
