@@ -185,6 +185,12 @@ ${bold("Search", tty)}
   congress NVDA                             House members' trades (--min 50k)
   query <dataset> "<lucene>"                Any dataset, any query (see: quantisnow datasets)
 
+${bold("Data feeds", tty)}
+  feeds                                     Every feed: river levels, power prices, odds, flows...
+  feeds river-levels KAUB                   Newest reading per key (comma-separate keys, or leave out)
+  feeds river-levels KAUB --days 7          One key over time (up to 30 days)
+  feeds river-levels --date 2026-11-28      Links to a full day as gzip NDJSON
+
 ${bold("Account", tty)}
   usage                                     Plan, calls left, credits (free, never counts as a call)
   whoami | logout
@@ -394,6 +400,69 @@ async function shortcut(name, flags, pos) {
   await run(flags, path, { ...body, size: size(flags) });
 }
 
+// ---- Data feeds ----
+
+function fmtValue(v) {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+function feedRow(r) {
+  const d = r.data && typeof r.data === "object" ? r.data : { value: r.data };
+  const parts = Object.entries(d)
+    .filter(([, v]) => v !== null && v !== undefined && v !== "")
+    .map(([k, v]) => `${dim(k, tty)} ${fmtValue(v)}`)
+    .join("  ");
+  return `${bold(String(r.key), tty)}  ${dim(String(r.ts ?? ""), tty)}\n  ${parts.length > 400 ? parts.slice(0, 400) + "..." : parts}`;
+}
+
+// quantisnow feeds                       list every feed
+// quantisnow feeds <slug> [key,key]      newest record per key
+// quantisnow feeds <slug> <key> --days 7 one key over time
+// quantisnow feeds <slug> --date YYYY-MM-DD   signed links to a day's full history
+async function feeds(flags, pos) {
+  const key = await needKey(flags);
+  const [slug, keys] = pos;
+  const get = (path) => call(key, path, null, "GET");
+  try {
+    if (!slug) {
+      const { json } = await get("feeds");
+      if (flags.json) return void process.stdout.write(JSON.stringify(json, null, 2) + "\n");
+      for (const f of json.data) {
+        const every = f.everySeconds >= 86400 ? "daily" : f.everySeconds >= 3600 ? `every ${Math.round(f.everySeconds / 3600)}h` : `every ${Math.round(f.everySeconds / 60)} min`;
+        process.stdout.write(`${bold(f.slug.padEnd(26), tty)} ${f.name} ${dim(`(${every})`, tty)}\n`);
+      }
+      return void process.stdout.write(dim(`\nnpx quantisnow feeds <slug> for the newest readings. Pages: ${SITE}/data-feeds\n`, tty));
+    }
+    const s = encodeURIComponent(slug);
+    if (typeof flags.date === "string") {
+      const { json } = await get(`feeds/${s}/history?date=${encodeURIComponent(flags.date)}`);
+      if (flags.json) return void process.stdout.write(JSON.stringify(json, null, 2) + "\n");
+      process.stderr.write(dim(`${json.files.length} file${json.files.length === 1 ? "" : "s"}, ${json.format}${json.complete ? "" : ", day not finished yet"}. Links work for ${Math.round(json.expiresInSeconds / 60)} minutes.\n`, process.stderr.isTTY));
+      for (const f of json.files) process.stdout.write(`${f.url}\n`);
+      return;
+    }
+    if (flags.days !== undefined) {
+      const days = intFlag(flags.days, 7, 1, 30);
+      const q = new URLSearchParams({ days: String(days), ...(keys ? { key: keys } : {}) });
+      const { json } = await get(`feeds/${s}/series?${q}`);
+      if (flags.json) return void process.stdout.write(JSON.stringify(json, null, 2) + "\n");
+      process.stdout.write(`${bold(`${json.feed}  ${json.key ?? ""}`, tty)}  ${dim(`last ${json.days} days, ${json.points.length} points`, tty)}\n`);
+      for (const p of json.points) process.stdout.write(`${dim(String(p.ts ?? p.t ?? ""), tty)}  ${fmtValue(p.value ?? p.v ?? p.data ?? p)}\n`);
+      return;
+    }
+    const q = new URLSearchParams({ limit: String(size(flags)), ...(keys ? { key: keys } : {}) });
+    const { json } = await get(`feeds/${s}/latest?${q}`);
+    if (flags.json) return void process.stdout.write(JSON.stringify(json, null, 2) + "\n");
+    if (!json.data.length) return void process.stdout.write("No records yet.\n");
+    process.stdout.write(json.data.map(feedRow).join("\n\n") + "\n");
+  } catch (err) {
+    if (err instanceof ApiError) fail(err.message);
+    fail(`Couldn't reach ${API}: ${err.message}`);
+  }
+}
+
 // ---- MCP ----
 
 // A stdio MCP server that forwards every JSON-RPC message to the hosted
@@ -566,6 +635,9 @@ async function main() {
     case "financials":
     case "congress":
       return shortcut(cmd, flags, pos);
+    case "feeds":
+    case "feed":
+      return feeds(flags, pos);
     case "mcp":
       if (pos[0] === "install" || pos[0] === "add") return mcpInstall(flags, pos.slice(1));
       if (pos[0] === "url") return void process.stdout.write(`${MCP_URL}\n`);
