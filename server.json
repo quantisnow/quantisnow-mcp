@@ -6,7 +6,7 @@
   "websiteUrl": "https://www.quantisnow.com/sec-api/mcp",
   "icons": [
     {
-      "src": "https://raw.githubusercontent.com/quantisnow/sec-edgar-mcp/main/icon.png",
+      "src": "https://raw.githubusercontent.com/quantisnow/quantisnow-mcp/main/icon.png",
       "mimeType": "image/png",
       "sizes": [
         "512x512"
@@ -14,7 +14,7 @@
     }
   ],
   "repository": {
-    "url": "https://github.com/quantisnow/sec-edgar-mcp",
+    "url": "https://github.com/quantisnow/quantisnow-mcp",
     "source": "github"
   },
   "version": "1.0.0",
