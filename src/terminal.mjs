@@ -50,6 +50,13 @@ const TAPE = ["SPY", "QQQ", "DIA", "IWM"];
 const IMPACT_STEPS = [null, 3, 4, 5];
 const ESC = "\x1b";
 
+// Locked values: a blurred bar in place of the number or text.
+const LOCKED = Symbol("locked");
+const BLUR = S.gray + S.dim;
+const blur = (n) => "░".repeat(Math.max(1, n));
+const sentTone = (n) => (n > 3 ? S.green : n < 3 ? S.red : S.gray);
+const sentWord = (n) => (n >= 5 ? "Very positive" : n === 4 ? "Positive" : n === 3 ? "Neutral" : n === 2 ? "Negative" : "Very negative");
+
 export async function runTerminal(opts) {
   const app = new Terminal(opts);
   await app.start();
@@ -332,7 +339,13 @@ class Terminal {
 
   topBar(cols, now) {
     const me = this.me;
-    const plan = !me ? ["", ""] : me.plus ? [`${me.plan[0].toUpperCase()}${me.plan.slice(1)} live`, S.green] : [`${me.plan === "core" ? "Core" : "Free"}: news ${delayText(me.delaySeconds) || "live"}${me.delaySeconds ? " late" : ""}`, S.amber];
+    const plan = !me
+      ? ["", ""]
+      : me.plus
+        ? [`${me.plan[0].toUpperCase()}${me.plan.slice(1)} live`, S.green]
+        : me.locked
+          ? [`Free: news ${delayText(me.delaySeconds)} late, locked fields. Live: quantisnow.com/pricing`, S.amber]
+          : [`Core: news ${delayText(me.delaySeconds) || "live"}${me.delaySeconds ? " late" : ""}`, S.amber];
     const tabs = [];
     this.tabs.forEach((t, i) => {
       tabs.push([` ${i + 1} ${t.name} `, i === this.active ? S.bgAmber + S.bold : S.bgBar + S.gray]);
@@ -584,8 +597,9 @@ class Terminal {
       const segs = [[pad(stamp(it.publishedAt ?? it.discoveredAt, now), tw), S.gray], [" "], [pad(src, 7), srcStyle + S.bold], [" "]];
       if (w >= 60) segs.push([pad(tks.join(" "), 11), S.amber + S.bold], [" "]);
       else segs.push([pad(tks[0] ?? "", 6), S.amber + S.bold], [" "]);
-      segs.push([s ? String(s.impact).padStart(2) : "  ", s ? tone(s.sentiment) + S.bold : S.gray], [" "]);
-      segs.push([it.title, it.id === this.story?.id ? S.bold + S.cyan : S.white]);
+      // AI impact 1-5, colored by sentiment (1-5, 3 neutral) from impact 4 up.
+      segs.push([s ? String(s.impact).padStart(2) : "  ", s && s.impact >= 4 ? sentTone(s.sentiment) + S.bold : S.gray], [" "]);
+      segs.push([it.title, it.id === this.story?.id ? S.bold + S.cyan : s?.impact >= 4 ? S.bold + S.white : S.white]);
       return segs;
     });
     const footer = [];
@@ -616,10 +630,19 @@ class Terminal {
     L.push([]);
     if (ai?.score) {
       const sent = ai.score.sentiment;
-      L.push([[" Impact ", S.gray], [`${ai.score.impact}/10`, S.bold + S.white], ["   Sentiment ", S.gray], [sent > 0 ? `+${sent}` : String(sent), tone(sent) + S.bold]]);
+      L.push([[" Impact ", S.gray], [`${ai.score.impact}/5`, S.bold + S.white], ["   Sentiment ", S.gray], [sentWord(sent), sentTone(sent) + S.bold]]);
     }
+    const lk = ai?.insight?.locked;
     if (ai?.insight) {
       for (const line of wrap(ai.insight.explanation, w - 2)) L.push([[` ${line}`, S.white]]);
+      if (lk) {
+        // Free: the rest of the write-up shows as blurred lines.
+        if (lk.explanation) for (let i = 0; i < 2; i++) L.push([[` ${blur(w - 2 - i * 9)}`, BLUR]]);
+        for (let i = 0; i < lk.keyFigures; i++) L.push([[` ${blur(Math.min(26, Math.floor(w / 2)) - 1)} `, BLUR], [blur(8), BLUR]]);
+        for (let i = 0; i < lk.positives; i++) L.push([[" + ", S.green + S.bold], [blur(Math.max(4, w - 12 - (i % 3) * 5)), BLUR]]);
+        for (let i = 0; i < lk.negatives; i++) L.push([[" - ", S.red + S.bold], [blur(Math.max(4, w - 14 - (i % 3) * 5)), BLUR]]);
+        if (lk.explanation || lk.keyFigures || lk.positives || lk.negatives) L.push([[" The full AI write-up is on Plus: quantisnow.com/pricing", S.amber]]);
+      }
       for (const k of ai.insight.keyFigures ?? []) L.push([[` ${pad(k.label, Math.min(28, Math.floor(w / 2)) - 1)} `, S.gray], [k.value, S.bold + S.white]]);
       for (const p of ai.insight.positives ?? []) wrap(p, w - 4).forEach((line, i) => L.push([[i ? "   " : " + ", S.green + S.bold], [line, S.white]]));
       for (const p of ai.insight.negatives ?? []) wrap(p, w - 4).forEach((line, i) => L.push([[i ? "   " : " - ", S.red + S.bold], [line, S.white]]));
@@ -662,18 +685,20 @@ class Terminal {
       L.push([[` ${price(q.price)}`, S.bold + S.white], ["  "], [`${q.change > 0 ? "+" : ""}${Number.isFinite(q.change) ? q.change.toFixed(2) : "-"}  ${pct(q.changePct * 100)}`, tone(q.changePct) + S.bold]]);
       L.push([[` as of ${stamp(q.asOf)}`, S.gray]]);
       L.push([]);
-      const kv = (k, v) => [[` ${pad(k, 11)}`, S.gray], [pad(v, 11), S.white]];
+      const kv = (k, v) => [[` ${pad(k, 11)}`, S.gray], v === LOCKED ? [blur(8) + "   ", BLUR] : [pad(v, 11), S.white]];
+      const ql = new Set([...(q.locked ?? []), ...(stats?.locked ?? [])]);
+      const L_ = (key, v) => (ql.has(key) ? LOCKED : v);
       const pairs = [
         ["Open", price(q.open)],
         ["High", price(q.dayHigh)],
         ["Low", price(q.dayLow)],
         ["Prev close", price(q.prevClose)],
-        ["VWAP", price(q.vwap)],
-        ["Volume", big(q.volume)],
+        ["VWAP", L_("vwap", price(q.vwap))],
+        ["Volume", L_("volume", big(q.volume))],
         ["Mkt cap", big(stats?.marketCap)],
-        ["Shares", big(stats?.sharesOutstanding)],
-        ["EPS", stats?.eps ? `${stats.eps.value.toFixed(2)} ${stats.eps.basis}` : "-"],
-        ["P/E", stats?.eps?.value > 0 ? (q.price / stats.eps.value).toFixed(1) : "-"],
+        ["Shares", L_("sharesOutstanding", big(stats?.sharesOutstanding))],
+        ["EPS", L_("eps", stats?.eps ? `${stats.eps.value.toFixed(2)} ${stats.eps.basis}` : "-")],
+        ["P/E", L_("eps", stats?.eps?.value > 0 ? (q.price / stats.eps.value).toFixed(1) : "-")],
       ];
       const twoCols = w >= 48;
       for (let i = 0; i < pairs.length; i += twoCols ? 2 : 1) {
@@ -681,6 +706,7 @@ class Terminal {
         L.push(twoCols && pairs[i + 1] ? [...a, ...kv(...pairs[i + 1])] : a);
       }
     }
+    if (q && (q.locked?.length || stats?.locked?.length) && L.length < h - 1) L.push([], [[" Volume, VWAP, shares and EPS: Plus", S.amber]]);
     return { title: t, badge: pane.ticker ? ["pinned", S.gray] : null, lines: L.slice(0, h) };
   }
 
@@ -691,6 +717,12 @@ class Terminal {
     const title = `${t}  ${["1D", "1M", "3M", "1Y"].map((r) => (r === range ? `[${r}]` : r)).join(" ")}`;
     const daily = e.data?.bars ?? [];
     const take = { "1M": 22, "3M": 63, "1Y": 252 }[range];
+    if (range === "1D" && e.data?.intradayLocked) {
+      // Free: a blurred chart where the intraday line would be.
+      const L = [[[" The live 1D chart is on Plus. r switches range.", S.amber]]];
+      for (let i = 0; i < Math.max(1, h - 2); i++) L.push([[` ${blur(Math.max(4, w - 12 - Math.round(Math.sin(i) * 6)))}`, BLUR]]);
+      return { title, lines: L.slice(0, h) };
+    }
     const bars = range === "1D" ? e.data?.intradayBars ?? [] : daily.slice(-take);
     if (bars.length < 2) {
       const why = e.err ? ` No chart for ${t}.` : !e.data ? " Loading" : range === "1D" ? " No trades yet today. r switches to 1M." : " Not enough prices yet.";
@@ -742,11 +774,16 @@ class Terminal {
       [pad(pct(m.percentChange, 1), 9, "right"), tone(m.percentChange) + S.bold],
       [w > 40 ? `  ${m.news?.[0]?.title ?? m.name ?? ""}` : "", S.gray],
     ]);
+    // Free: the rest of the list as blurred rows.
+    const hidden = e.data?.lockedRows?.[side] ?? 0;
+    for (let i = 0; i < hidden; i++) rows.push([[` ${blur(5)} `, BLUR], [pad(blur(6), 9, "right"), BLUR], [pad(blur(5), 9, "right"), BLUR], [w > 40 ? `  ${blur(Math.max(4, w - 34 - (i % 4) * 4))}` : "", BLUR]]);
+    const footer = hidden && h >= 6 ? [[[` ${hidden} more ${side} on Plus: quantisnow.com/pricing`, S.amber]]] : [];
     const delay = e.data?.delaySeconds;
     return this.list(pane, {
       title: side === "gainers" ? "Gainers (g: losers)" : "Losers (g: gainers)",
       badge: delay ? [`${delayText(delay)} late`, S.amber] : e.data?.session?.live === false ? ["last session", S.gray] : null,
       rows,
+      footer,
       h,
       empty: e.err ? `Couldn't load: ${e.err.message}` : e.data ? "No movers right now." : "Loading",
     });
@@ -810,10 +847,11 @@ class Terminal {
     const sigs = e.data?.signals ?? [];
     const rows = sigs.map((s) => [
       [` ${s.direction > 0 ? "▲" : s.direction < 0 ? "▼" : "•"} `, s.direction > 0 ? S.green : s.direction < 0 ? S.red : S.gray],
-      [pad(String(s.strength), 4, "right"), S.bold + S.white],
+      s.locked ? [pad(blur(2), 4, "right"), BLUR] : [pad(String(s.strength), 4, "right"), S.bold + S.white],
       ["  "],
-      [s.headline, S.white],
+      s.locked ? [`${blur(Math.max(4, Math.min(40, w - 30)))}  ${s.feedName}`, BLUR] : [s.headline, S.white],
     ]);
+    const lockedCount = sigs.filter((s) => s.locked).length;
     const footer = [];
     const sel = sigs[this.uiOf(pane.id).sel];
     if (sel && h >= 7) {
@@ -823,6 +861,7 @@ class Terminal {
         footer.push([[` ${kv.map(([k, v]) => `${k} ${v}`).join("  ")}`, S.white]]);
       } else if (this.me && !this.me.premium) footer.push([[" Evidence ", S.bgBar + S.gray], [" behind each signal is on Premium ", S.dim + S.gray], ["░".repeat(Math.max(0, w - 46)), S.gray]]);
     }
+    if (lockedCount && h >= 9) footer.push([[` ${lockedCount} more signal${lockedCount === 1 ? "" : "s"} on Plus: quantisnow.com/pricing`, S.amber]]);
     return this.list(pane, { title: `${t} signals`, rows, footer, h, empty: e.err ? `Couldn't load: ${e.err.message}` : e.data ? `No data signals for ${t} in the last 30 days.` : "Loading" });
   }
 
