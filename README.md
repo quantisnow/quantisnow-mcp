@@ -128,6 +128,20 @@ npx quantisnow feeds funding-liquidations --follow  # live, each record as it ar
 
 Add `--json` to any command to get the raw response for `jq`, `-n 50` for more rows, and `--show-query` on the shortcut commands to see the query they send.
 
+## Terminal
+
+`npx quantisnow terminal` opens a live market screen in your terminal: news wires, a story reader with the AI write-up, quote, chart, watchlist, movers, trading halts, sectors, crypto and data signals, tiled side by side.
+
+```bash
+npx quantisnow terminal
+```
+
+Type a ticker and press enter to load it into every linked pane, or follow it with a pane code to jump there (`NVDA GP` opens NVIDIA's chart). Pane codes: `N` news, `CN` story, `Q` quote, `GP` chart, `W` watchlist, `MOV` movers, `HALT` halts, `SECT` sectors, `CRY` crypto, `SIG` signals. Tab or the arrow keys move between panes, `j` and `k` move inside one, enter opens a story, `|` and `_` split a pane, `<` `>` `+` `-` resize it, `?` lists every key, `q` quits. The mouse works too. Three tabs to start (`1` Main, `2` Stock, `3` Wires); your layout is saved to `~/.config/quantisnow/terminal.json`.
+
+It follows your Quantisnow plan. It's free to use, but on the free plan news runs 15 minutes late, the live feed pauses after a few minutes and comes back after a cooldown (the pane shows the countdown), and a lot is blurred: volume, VWAP, shares, EPS and P/E, the live 1D chart, the AI write-up after its first sentence, one-line AI summaries, movers past the top 5 and data signals past the newest 2. Core never pauses or blurs and keeps a short delay; Plus and Premium are live. Terminal use doesn't count against your API calls or credits.
+
+`npx quantisnow terminal --dump --cols 160 --rows 45` prints one frame as text, for a script or a quick look.
+
 ## Keys and limits
 
 `npx quantisnow usage` shows what you have left; it doesn't count as a call. When you need more, [plans](https://www.quantisnow.com/sec-api#plans) are monthly and never charge for overage: the API answers `429` instead.
