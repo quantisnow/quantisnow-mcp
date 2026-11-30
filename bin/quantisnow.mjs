@@ -185,6 +185,10 @@ ${bold("Search", tty)}
   congress NVDA                             House members' trades (--min 50k)
   query <dataset> "<lucene>"                Any dataset, any query (see: quantisnow datasets)
 
+${bold("Terminal", tty)}
+  terminal                                  Live market screen: news wires, story reader, quotes, charts, movers, halts
+  terminal --dump --cols 160 --rows 45      Print one frame as text (add --color to keep colors)
+
 ${bold("Data feeds", tty)}
   feeds                                     Every feed: river levels, power prices, odds, flows...
   feeds river-levels KAUB                   Newest reading per key (comma-separate keys, or leave out)
@@ -511,6 +515,28 @@ async function feeds(flags, pos) {
   }
 }
 
+// ---- Terminal ----
+
+// quantisnow terminal: the multi-pane market screen (src/terminal.mjs).
+// --dump prints one frame as text and exits (also used when stdout is a pipe).
+async function terminal(flags) {
+  await needKey(flags);
+  const dump = Boolean(flags.dump) || !process.stdout.isTTY || !process.stdin.isTTY;
+  const cols = intFlag(flags.cols, process.stdout.columns || 160, 60, 400);
+  const rows = intFlag(flags.rows, process.stdout.rows || 45, 16, 200);
+  const { runTerminal } = await import("../src/terminal.mjs");
+  await runTerminal({
+    getToken: () => credential(flags),
+    refreshToken: async () => (usingOAuth(flags) ? Boolean(await oauthToken(true)) : false),
+    ua: UA,
+    site: SITE,
+    layoutPath: join(dirname(CONFIG), "terminal.json"),
+    dump,
+    dumpSize: [cols, rows],
+    color: Boolean(flags.color),
+  });
+}
+
 // ---- MCP ----
 
 // A stdio MCP server that forwards every JSON-RPC message to the hosted
@@ -640,7 +666,7 @@ async function mcpInstall(flags, pos) {
 
 // ---- Main ----
 
-const BOOLS = ["follow", "json", "help", "sells", "all", "annual", "newest", "print", "noLinks", "noBrowser", "showQuery", "form144", "version", "paste", "oauth"];
+const BOOLS = ["follow", "json", "help", "sells", "all", "annual", "newest", "print", "noLinks", "noBrowser", "showQuery", "form144", "version", "paste", "oauth", "dump", "color"];
 
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
@@ -683,6 +709,9 @@ async function main() {
     case "financials":
     case "congress":
       return shortcut(cmd, flags, pos);
+    case "terminal":
+    case "term":
+      return terminal(flags);
     case "feeds":
     case "feed":
       return feeds(flags, pos);
