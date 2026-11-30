@@ -186,7 +186,7 @@ ${bold("Search", tty)}
   query <dataset> "<lucene>"                Any dataset, any query (see: quantisnow datasets)
 
 ${bold("Terminal", tty)}
-  terminal                                  Live market screen: news wires, story reader, quotes, charts, movers, halts
+  terminal                                  Live market screen: news wires, story reader, quotes, charts, movers, halts (signs in through your browser)
   terminal --dump --cols 160 --rows 45      Print one frame as text (add --color to keep colors)
 
 ${bold("Data feeds", tty)}
@@ -232,8 +232,10 @@ function prompt(q) {
 
 // Browser sign-in: OAuth 2.1 with PKCE and a one-off loopback redirect, the
 // same flow MCP connectors use. --key (or --paste) saves an API key instead.
-async function login(flags) {
-  if (typeof flags.key === "string" || flags.paste) return loginWithKey(flags);
+// `keepKey` leaves a saved API key in place (the terminal signs in through the
+// browser while other commands may keep using a key); `quiet` skips the welcome.
+async function login(flags, { keepKey = false, quiet = false } = {}) {
+  if (!quiet && (typeof flags.key === "string" || flags.paste)) return loginWithKey(flags);
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const state = randomBytes(16).toString("base64url");
@@ -274,9 +276,9 @@ async function login(flags) {
   }).then((r) => r.json()).catch(() => null);
   if (!t?.access_token) fail(`Sign-in failed${t?.error_description ? `: ${t.error_description}` : ""}.`);
   const cfg = readConfig();
-  delete cfg.apiKey;
+  if (!keepKey) delete cfg.apiKey;
   saveConfig({ ...cfg, oauth: { clientId: reg.client_id, accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: Date.now() + (t.expires_in ?? 3600) * 1000 } });
-  await welcome(t.access_token);
+  if (!quiet) await welcome(t.access_token);
 }
 
 async function loginWithKey(flags) {
@@ -519,15 +521,24 @@ async function feeds(flags, pos) {
 
 // quantisnow terminal: the multi-pane market screen (src/terminal.mjs).
 // --dump prints one frame as text and exits (also used when stdout is a pipe).
+// The terminal is your Quantisnow account on screen, so it signs in through
+// the browser (never an API key). Not signed in yet: the browser sign-in
+// opens first.
 async function terminal(flags) {
-  await needKey(flags);
+  let token = await oauthToken();
+  if (!token) {
+    process.stderr.write("\nThe terminal uses your Quantisnow account. Sign in once in your browser (free, no card).\n");
+    await login(flags, { keepKey: true, quiet: true });
+    token = await oauthToken();
+    if (!token) fail("Sign-in didn't finish. Run npx quantisnow login, then npx quantisnow terminal.");
+  }
   const dump = Boolean(flags.dump) || !process.stdout.isTTY || !process.stdin.isTTY;
   const cols = intFlag(flags.cols, process.stdout.columns || 160, 60, 400);
   const rows = intFlag(flags.rows, process.stdout.rows || 45, 16, 200);
   const { runTerminal } = await import("../src/terminal.mjs");
   await runTerminal({
-    getToken: () => credential(flags),
-    refreshToken: async () => (usingOAuth(flags) ? Boolean(await oauthToken(true)) : false),
+    getToken: () => oauthToken(),
+    refreshToken: async () => Boolean(await oauthToken(true)),
     ua: UA,
     site: SITE,
     layoutPath: join(dirname(CONFIG), "terminal.json"),
