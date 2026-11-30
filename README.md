@@ -138,7 +138,7 @@ npx quantisnow terminal
 
 Type a ticker and press enter to load it into every linked pane, or follow it with a pane code to jump there (`NVDA GP` opens NVIDIA's chart). Pane codes: `N` news, `CN` story, `Q` quote, `GP` chart, `W` watchlist, `MOV` movers, `HALT` halts, `SECT` sectors, `CRY` crypto, `SIG` signals. Tab or the arrow keys move between panes, `j` and `k` move inside one, enter opens a story, `|` and `_` split a pane, `<` `>` `+` `-` resize it, `?` lists every key, `q` quits. The mouse works too. Three tabs to start (`1` Main, `2` Stock, `3` Wires); your layout is saved to `~/.config/quantisnow/terminal.json`.
 
-It follows your Quantisnow plan, the same as the website. On the free plan news arrives with the site's delay, the live feed pauses after a few minutes and resumes after a cooldown (the pane shows the countdown), and Plus features such as one-line AI summaries and the AI impact filter show as locked. Core never pauses but keeps a short delay; Plus and Premium are live. Terminal use doesn't count against your API calls or credits.
+It follows your Quantisnow plan. It's free to use, but on the free plan news runs 15 minutes late, the live feed pauses after a few minutes and comes back after a cooldown (the pane shows the countdown), and a lot is blurred: volume, VWAP, shares, EPS and P/E, the live 1D chart, the AI write-up after its first sentence, one-line AI summaries, movers past the top 5 and data signals past the newest 2. Core never pauses or blurs and keeps a short delay; Plus and Premium are live. Terminal use doesn't count against your API calls or credits.
 
 `npx quantisnow terminal --dump --cols 160 --rows 45` prints one frame as text, for a script or a quick look.
 
