@@ -65,6 +65,7 @@ This repo is also a Cursor plugin: `.cursor-plugin/plugin.json` is the manifest 
 | `data_feed_latest` | The newest record for each key in a feed. |
 | `data_feed_series` | One key over the last 1 to 30 days. |
 | `data_feed_history` | Links to one day's full history as gzip NDJSON. |
+| `data_feed_signals` | Signals derived from the feeds, like a power price spike or a cluster of insider sale plans: ticker, direction, strength 0 to 100 and a one-line headline. |
 
 Datasets: SEC filings (all form types), Form 3/4/5 and 144 insider trades, 8-K events by item, 13D/13G beneficial ownership, 13F holdings, XBRL financial statements, and House members' periodic transaction reports. Every result links to its Quantisnow page and the filing on sec.gov.
 
