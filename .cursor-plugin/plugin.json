@@ -8,7 +8,7 @@
     "email": "dev@quantisnow.com"
   },
   "homepage": "https://www.quantisnow.com/sec-api/mcp",
-  "repository": "https://github.com/quantisnow/sec-edgar-mcp",
+  "repository": "https://github.com/quantisnow/quantisnow-mcp",
   "license": "MIT",
   "keywords": ["sec", "edgar", "sec-filings", "insider-trading", "form-4", "13f", "8-k", "xbrl", "finance", "mcp"],
   "logo": "icon.png"

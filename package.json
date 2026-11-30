@@ -47,9 +47,9 @@
   "mcpName": "io.github.quantisnow/sec-edgar-mcp",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/quantisnow/sec-edgar-mcp.git"
+    "url": "git+https://github.com/quantisnow/quantisnow-mcp.git"
   },
   "bugs": {
-    "url": "https://github.com/quantisnow/sec-edgar-mcp/issues"
+    "url": "https://github.com/quantisnow/quantisnow-mcp/issues"
   }
 }
