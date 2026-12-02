@@ -552,8 +552,11 @@ async function terminal(flags) {
 
 // A stdio MCP server that forwards every JSON-RPC message to the hosted
 // Streamable HTTP server. For clients that only start local commands.
+// It starts without a key: the server answers initialize and tools/list for
+// anyone, so clients and directories can see the tools, and a tool call
+// without a key comes back as an error that says how to sign in. The key is
+// read for every message, so signing in later works without a restart.
 async function mcpBridge(flags) {
-  if (!(await credential(flags))) fail("Set QUANTISNOW_API_KEY or run npx quantisnow login first.");
   const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   let protocol = null;
@@ -572,7 +575,7 @@ async function mcpBridge(flags) {
         const res = await fetch(MCP_URL, {
           method: "POST",
           headers: {
-            authorization: `Bearer ${key}`,
+            ...(key ? { authorization: `Bearer ${key}` } : {}),
             "content-type": "application/json",
             accept: "application/json, text/event-stream",
             "user-agent": UA,
@@ -588,6 +591,7 @@ async function mcpBridge(flags) {
           } catch {
             /* plain */
           }
+          if (res.status === 401 && !key) m = "Not signed in to Quantisnow. Run npx quantisnow login in a terminal (free, no card), or set QUANTISNOW_API_KEY, then try again.";
           return send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: m } });
         }
         for (const out of parseMcpBody(res.headers.get("content-type"), body)) {
