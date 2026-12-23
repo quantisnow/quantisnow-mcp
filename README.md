@@ -52,6 +52,23 @@ Add `--print` to see the change without writing it. For clients that only start 
 
 Signing up is free and needs no card.
 
+### Stock screener server
+
+The stock screener is a second hosted server, separate from the SEC one, so you can add either or both:
+
+```
+https://www.quantisnow.com/api/v1/screener/mcp
+```
+
+Add `--screener` to any of the install commands. It goes in as `quantisnow-screener` and leaves a `quantisnow` server you already have alone:
+
+```bash
+npx quantisnow mcp install claude-code --screener
+npx quantisnow mcp install cursor --screener
+```
+
+`npx quantisnow mcp --screener` is the stdio version. It takes the same sign-in, keys and plans as the SEC server. Tools: `screen_stocks`, `get_stock_measures` and `list_screener_filters`. Docs: [quantisnow.com/sec-api/screener-mcp](https://www.quantisnow.com/sec-api/screener-mcp).
+
 This repo is also a Cursor plugin: `.cursor-plugin/plugin.json` is the manifest and `mcp.json` points Cursor at the hosted server above.
 
 ## Tools
@@ -116,6 +133,18 @@ npx quantisnow query insider-trades "transactionCodes:P AND filedAt:[2026-10-25 
 npx quantisnow query 8-k/events 'items.item:"4.01" AND sector:"Health Care"'
 ```
 
+Screen US-listed stocks by size, short selling, financials, valuation, insider trades and fund holdings. A filter is `name:min..max`, and you can leave out either end:
+
+```bash
+npx quantisnow screen marketCap:300m..2b shortVolumePercent:60.. --sector Technology
+npx quantisnow screen peRatio:..20 revenueGrowthPercent:25.. --sort revenueGrowthPercent --columns netMarginPercent
+npx quantisnow screen filters                       # every filter, its meaning and its newest date (free)
+npx quantisnow stock NVDA AMD                       # every figure for tickers you name
+npx quantisnow stock NVDA AMD --columns peRatio,grossMarginPercent,shortVolumePercent
+```
+
+Each screen or lookup is one call. `--exchange NYSE` narrows by exchange, `--from 10` gets the next page, and `--include-thin` adds the stocks left out by default: those under $1 or averaging fewer than 100,000 shares a day. Short volume and short interest are different things: `shortVolumePercent` is one day's short sales in trades reported to FINRA, `shortInterest` is the shares still sold short, which FINRA publishes twice a month.
+
 Data feeds ([quantisnow.com/data-feeds](https://www.quantisnow.com/data-feeds)) come with Premium and Business plans:
 
 ```bash
@@ -126,7 +155,7 @@ npx quantisnow feeds river-levels --date 2026-11-28 # links to the full day, gzi
 npx quantisnow feeds funding-liquidations --follow  # live, each record as it arrives
 ```
 
-Add `--json` to any command to get the raw response for `jq`, `-n 50` for more rows, and `--show-query` on the shortcut commands to see the query they send.
+Add `--json` to any command to get the raw response for `jq`, `-n 50` for more rows, and `--show-query` on the shortcut commands and `screen` to see the query they send.
 
 ## Terminal
 

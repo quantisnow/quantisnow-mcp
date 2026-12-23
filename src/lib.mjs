@@ -5,6 +5,7 @@
 export const SITE = process.env.QUANTISNOW_SITE || "https://www.quantisnow.com";
 export const API = `${SITE}/api/v1`;
 export const MCP_URL = `${API}/mcp`;
+export const SCREENER_MCP_URL = `${API}/screener/mcp`;
 export const KEYS_URL = `${SITE}/sec-api/keys`;
 export const KEY_RE = /^qs_[0-9A-Za-z]{40}$/;
 
@@ -158,6 +159,61 @@ export function congressQuery({ symbol, days = 90, min = 0 }, now = new Date()) 
   };
 }
 
+// ---- Screener ----
+
+// Everything below works from the server's own filter list (list_screener_filters),
+// so a filter added or removed there needs no new version of this package.
+
+// "2b" -> 2000000000, "1.5m", "20%", "-500k".
+export function amount(text) {
+  const m = String(text).replace(/[,_$\s]/g, "").match(/^(-?(?:\d+\.?\d*|\.\d+))([kmbt%]?)$/i);
+  if (!m) throw new Error(`Expected a number like 20, 1.5m or 2b, got "${text}".`);
+  const scale = { k: 1e3, m: 1e6, b: 1e9, t: 1e12 }[m[2].toLowerCase()] ?? 1;
+  return Number((Number(m[1]) * scale).toPrecision(15));
+}
+
+const RANGE_HELP = "Write a filter as name:min..max, for example marketCap:300m..2b, shortVolumePercent:60.. or peRatio:..20";
+
+function oneOf(text, options, what, hint) {
+  const hit = options.find((o) => o.toLowerCase() === String(text).trim().toLowerCase());
+  if (!hit) throw new Error(`There is no ${what} "${text}". ${hint}`);
+  return hit;
+}
+
+const words = (v) => (typeof v === "string" ? v.split(",").map((s) => s.trim()).filter(Boolean) : []);
+const measureName = (text, meta) => oneOf(text, meta.filters.map((f) => f.name), "measure", "See them all: quantisnow screen filters");
+
+export function measureNames(v, meta) {
+  return words(v).map((t) => measureName(t, meta));
+}
+
+// The arguments of the server's screen_stocks tool.
+export function screenArgs({ filters = [], sector, exchange, sort, columns, limit = 10, offset = 0, includeThin = false }, meta) {
+  const out = {};
+  const ranges = {};
+  for (const text of filters) {
+    const m = String(text).match(/^([A-Za-z]\w*):(.*?)\.\.(.*)$/);
+    if (!m || (!m[2].trim() && !m[3].trim())) throw new Error(`Couldn't read "${text}". ${RANGE_HELP}.`);
+    const name = measureName(m[1], meta);
+    if (ranges[name]) throw new Error(`${name} is there twice. ${RANGE_HELP}.`);
+    ranges[name] = { ...(m[2].trim() ? { min: amount(m[2]) } : {}), ...(m[3].trim() ? { max: amount(m[3]) } : {}) };
+  }
+  if (Object.keys(ranges).length) out.filters = ranges;
+  const sectors = words(sector).map((t) => oneOf(t, meta.sectors, "sector", `Pick from: ${meta.sectors.join(", ")}.`));
+  if (sectors.length) out.sectors = sectors;
+  const exchanges = words(exchange).map((t) => oneOf(t, meta.exchanges, "exchange", `Pick from: ${meta.exchanges.join(", ")}.`));
+  if (exchanges.length) out.exchanges = exchanges;
+  if (typeof sort === "string") {
+    const [name, dir = "desc"] = sort.split(":");
+    out.sortBy = measureName(name, meta);
+    out.direction = oneOf(dir, ["asc", "desc"], "sort order", "Use asc or desc.");
+  }
+  const cols = measureNames(columns, meta);
+  if (cols.length) out.columns = cols;
+  if (includeThin) out.includeThinlyTraded = true;
+  return { ...out, limit, ...(offset ? { offset } : {}) };
+}
+
 // ---- Output ----
 
 const color = (code) => (s, on) => (on ? `\x1b[${code}m${s}\x1b[0m` : String(s));
@@ -247,6 +303,75 @@ export function formatResults(out, { color: on = false, links = true } = {}) {
   return lines.join("\n") + more;
 }
 
+// A measure in its unit, as the server words it: "US dollars", "percent, ...", "days".
+export function measureText(unit, v) {
+  if (v === null || v === undefined) return "-";
+  const u = String(unit ?? "");
+  if (/^percent/i.test(u)) return `${v}%`;
+  const abs = Math.abs(v);
+  const [div, suffix] = abs >= 1e12 ? [1e12, "T"] : abs >= 1e9 ? [1e9, "B"] : abs >= 1e6 ? [1e6, "M"] : [1, ""];
+  const n = div > 1 ? `${Number((abs / div).toFixed(2))}${suffix}` : abs.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  return `${v < 0 ? "-" : ""}${/dollar/i.test(u) ? "$" : ""}${n}${/^days/i.test(u) ? " days" : ""}`;
+}
+
+// "marketCap 2026-12-22, financials 2026-06-30 to 2026-09-30": the dates of a page of results.
+function asOfLine(results) {
+  const dates = {};
+  for (const r of results) for (const [k, d] of Object.entries(r.asOf ?? {})) if (d) (dates[k] ??= []).push(d);
+  const parts = Object.entries(dates).map(([k, list]) => {
+    const [a, b] = [list.reduce((x, y) => (x < y ? x : y)), list.reduce((x, y) => (x > y ? x : y))];
+    return `${k} ${a === b ? a : `${a} to ${b}`}`;
+  });
+  return parts.length ? `As of: ${parts.join(", ")}` : "";
+}
+
+export function formatScreen(out, meta, { color: on = false, links = true } = {}) {
+  const results = out?.results ?? [];
+  if (!results.length) return dim(out?.total > 0 ? `No more results: ${out.total} match in all.` : "No stock meets every filter. Widen a range or drop one.", on);
+  const unit = new Map(meta.filters.map((f) => [f.name, f.unit]));
+  const lines = results.map((r) => {
+    const values = Object.entries(r.values).map(([k, v]) => `${dim(k, on)} ${measureText(unit.get(k), v)}`);
+    return `${bold(r.ticker, on)}  ${clip(r.name, 44)}${r.sector ? dim(` (${r.sector})`, on) : ""}\n    ${values.join("  ")}${links && r.url ? `\n    ${dim(r.url, on)}` : ""}`;
+  });
+  const first = (out.offset ?? 0) + 1;
+  const total = Number(out.total).toLocaleString("en-US");
+  const page = `${first} to ${first + results.length - 1} of ${total}, sorted by ${out.sortedBy} ${out.direction}.${out.nextOffset ? ` Next page: --from ${out.nextOffset}` : ""}`;
+  return `${lines.join("\n")}\n\n${dim([page, asOfLine(results)].filter(Boolean).join("\n"), on)}`;
+}
+
+// One block per stock, measures under the server's own group headings.
+export function formatStocks(out, meta, { color: on = false, links = true } = {}) {
+  const blocks = (out?.results ?? []).map((r) => {
+    const known = meta.filters.filter((f) => f.name in r.values);
+    const width = Math.max(0, ...known.map((f) => f.name.length));
+    const lines = [`${bold(r.ticker, on)}  ${r.name}${r.sector ? dim(` (${[r.sector, r.exchange].filter(Boolean).join(", ")})`, on) : ""}`];
+    if (links && r.url) lines.push(dim(r.url, on));
+    let group = null;
+    for (const f of known) {
+      if (f.group !== group) lines.push(`  ${cyan((group = f.group), on)}`);
+      const date = r.asOf?.[f.source];
+      lines.push(`    ${f.name.padEnd(width)}  ${measureText(f.unit, r.values[f.name])}${date && r.values[f.name] !== null ? dim(`  ${date}`, on) : ""}`);
+    }
+    return lines.join("\n");
+  });
+  if (out?.notFound?.length) blocks.push(`Not found: ${out.notFound.join(", ")}`);
+  return blocks.join("\n\n");
+}
+
+export function formatFilters(meta, { color: on = false } = {}) {
+  const width = Math.max(...meta.filters.map((f) => f.name.length));
+  const lines = [];
+  let group = null;
+  for (const f of meta.filters) {
+    if (f.group !== group) lines.push(`${lines.length ? "\n" : ""}${bold((group = f.group), on)}`);
+    lines.push(`  ${f.name.padEnd(width)}  ${f.about}. ${dim(`(${f.unit})`, on)}`);
+  }
+  lines.push(`\n${bold("Sources", on)}`);
+  for (const [k, s] of Object.entries(meta.sources ?? {})) lines.push(`  ${k.padEnd(width)}  ${s.about}. ${dim(`${s.updates}.${s.latest ? ` Latest: ${s.latest}.` : ""}`, on)}`);
+  lines.push(`\n${bold("Sectors", on)}  ${meta.sectors.join(", ")}`, `${bold("Exchanges", on)}  ${meta.exchanges.join(", ")}`);
+  return lines.join("\n");
+}
+
 // ---- MCP ----
 
 // A Streamable HTTP response body is either JSON or SSE; returns the JSON-RPC
@@ -277,18 +402,24 @@ export function parseMcpBody(contentType, body) {
 
 export const MCP_CLIENTS = ["claude-desktop", "claude-code", "cursor", "vscode", "windsurf", "codex", "gemini"];
 
+// The hosted servers. `name` is what a client's config calls it. The screener's
+// local command asks for @latest: a copy of this package that npx cached before
+// --screener existed would ignore the flag and start the SEC server instead.
+export const SEC_SERVER = { name: "quantisnow", url: MCP_URL, args: ["-y", "quantisnow", "mcp"] };
+export const SCREENER_SERVER = { name: "quantisnow-screener", url: SCREENER_MCP_URL, args: ["-y", "quantisnow@latest", "mcp", "--screener"] };
+
 // Without a key the client gets the bare URL and runs the OAuth sign-in itself.
 const auth = (key) => (key ? { headers: { Authorization: `Bearer ${key}` } } : {});
 
 // The server entry for clients that speak remote HTTP.
-export function httpEntry(key) {
-  return { type: "http", url: MCP_URL, ...auth(key) };
+export function httpEntry(key, server = SEC_SERVER) {
+  return { type: "http", url: server.url, ...auth(key) };
 }
 
 // The server entry for clients that only start local commands. Without a key
 // the bridge uses the CLI's saved sign-in.
-export function stdioEntry(key) {
-  return { command: "npx", args: ["-y", "quantisnow", "mcp"], ...(key ? { env: { QUANTISNOW_API_KEY: key } } : {}) };
+export function stdioEntry(key, server = SEC_SERVER) {
+  return { command: "npx", args: [...server.args], ...(key ? { env: { QUANTISNOW_API_KEY: key } } : {}) };
 }
 
 // Where each client keeps its MCP config, relative to home (and APPDATA on Windows).
@@ -310,14 +441,14 @@ export function configPath(client, { platform = process.platform, home = "", app
   }
 }
 
-// Adds (or replaces) the quantisnow server in a client's config object.
-export function mergeConfig(client, existing, key) {
+// Adds (or replaces) one of our servers in a client's config object.
+export function mergeConfig(client, existing, key, server = SEC_SERVER) {
   const cfg = existing && typeof existing === "object" ? structuredClone(existing) : {};
   cfg.mcpServers = cfg.mcpServers && typeof cfg.mcpServers === "object" ? cfg.mcpServers : {};
-  if (client === "claude-desktop") cfg.mcpServers.quantisnow = stdioEntry(key);
-  else if (client === "windsurf") cfg.mcpServers.quantisnow = { serverUrl: MCP_URL, ...auth(key) };
-  else if (client === "gemini") cfg.mcpServers.quantisnow = { httpUrl: MCP_URL, ...auth(key) };
-  else cfg.mcpServers.quantisnow = { url: MCP_URL, ...auth(key) };
+  if (client === "claude-desktop") cfg.mcpServers[server.name] = stdioEntry(key, server);
+  else if (client === "windsurf") cfg.mcpServers[server.name] = { serverUrl: server.url, ...auth(key) };
+  else if (client === "gemini") cfg.mcpServers[server.name] = { httpUrl: server.url, ...auth(key) };
+  else cfg.mcpServers[server.name] = { url: server.url, ...auth(key) };
   return cfg;
 }
 

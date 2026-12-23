@@ -2,20 +2,29 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   MCP_URL,
+  SCREENER_MCP_URL,
+  SCREENER_SERVER,
+  amount,
   configPath,
   eventsQuery,
   filingsQuery,
   formatResults,
+  formatFilters,
+  formatScreen,
+  formatStocks,
   formatRow,
   highlight,
   holdersQuery,
+  httpEntry,
   insidersQuery,
   intFlag,
   last13fPeriod,
+  measureText,
   mergeConfig,
   money,
   parseArgs,
   parseMcpBody,
+  screenArgs,
   stdioEntry,
 } from "../src/lib.mjs";
 
@@ -111,4 +120,70 @@ test("client configs keep other servers and use the right shape", () => {
   assert.deepEqual(stdioEntry(null), { command: "npx", args: ["-y", "quantisnow", "mcp"] });
   assert.equal(configPath("claude-desktop", { platform: "darwin", home: "/Users/a" }), "/Users/a/Library/Application Support/Claude/claude_desktop_config.json");
   assert.equal(configPath("cursor", { platform: "linux", home: "/home/a" }), "/home/a/.cursor/mcp.json");
+});
+
+// The shape list_screener_filters answers with.
+const META = {
+  filters: [
+    { name: "marketCap", group: "Size", unit: "US dollars", about: "Market capitalization", source: "marketCap" },
+    { name: "shortVolumePercent", group: "Short selling", unit: "percent, 20 means 20%", about: "Short volume share", source: "shortVolume" },
+    { name: "netIncome", group: "Financials", unit: "US dollars", about: "Net income", source: "financials" },
+  ],
+  sources: { marketCap: { about: "Nasdaq listings", updates: "Every day", latest: "2026-12-22" } },
+  sectors: ["Technology", "Health Care"],
+  exchanges: ["NASDAQ", "NYSE"],
+};
+const STOCK = {
+  ticker: "EPAC",
+  name: "Enerpac Tool Group Corp.",
+  sector: "Technology",
+  exchange: "NYSE",
+  values: { marketCap: 1_720_000_000, shortVolumePercent: 70.46, netIncome: null },
+  asOf: { marketCap: "2026-12-22", shortVolume: "2026-12-21", financials: null },
+  url: "https://www.quantisnow.com/company/EPAC",
+};
+
+test("the screener installs next to the SEC server, never over it", () => {
+  const both = mergeConfig("cursor", mergeConfig("cursor", {}, null), "qs_KEY", SCREENER_SERVER);
+  assert.deepEqual(both.mcpServers, { quantisnow: { url: MCP_URL }, "quantisnow-screener": { url: SCREENER_MCP_URL, headers: { Authorization: "Bearer qs_KEY" } } });
+  assert.deepEqual(mergeConfig("claude-desktop", {}, null, SCREENER_SERVER).mcpServers, { "quantisnow-screener": { command: "npx", args: ["-y", "quantisnow@latest", "mcp", "--screener"] } });
+  assert.deepEqual(httpEntry(null, SCREENER_SERVER), { type: "http", url: SCREENER_MCP_URL });
+});
+
+test("amounts keep decimals and signs", () => {
+  assert.equal(amount("2b"), 2_000_000_000);
+  assert.equal(amount("1.1m"), 1_100_000);
+  assert.equal(amount("-500k"), -500_000);
+  assert.equal(amount("0.5"), 0.5);
+  assert.equal(amount("20%"), 20);
+  assert.throws(() => amount("lots"));
+});
+
+test("screen filters become the tool's arguments", () => {
+  assert.deepEqual(screenArgs({ filters: ["marketcap:300m..2b", "shortVolumePercent:60..", "netIncome:..-1m"], sector: "health care,Technology", exchange: "nyse", sort: "shortvolumepercent:asc", columns: "marketCap", limit: 5, offset: 10, includeThin: true }, META), {
+    filters: { marketCap: { min: 300_000_000, max: 2_000_000_000 }, shortVolumePercent: { min: 60 }, netIncome: { max: -1_000_000 } },
+    sectors: ["Health Care", "Technology"],
+    exchanges: ["NYSE"],
+    sortBy: "shortVolumePercent",
+    direction: "asc",
+    columns: ["marketCap"],
+    includeThinlyTraded: true,
+    limit: 5,
+    offset: 10,
+  });
+  assert.deepEqual(screenArgs({ sector: "Technology" }, META), { sectors: ["Technology"], limit: 10 });
+  for (const bad of ["marketCap<2b", "marketCap:..", "marketCap:2b", "price:5.."]) assert.throws(() => screenArgs({ filters: [bad] }, META));
+  assert.throws(() => screenArgs({ sector: "Tech" }, META), /Pick from: Technology/);
+});
+
+test("screens, stocks and filters read in their units", () => {
+  assert.equal(measureText("US dollars", -4_520_000_000_000), "-$4.52T");
+  assert.equal(measureText("shares", 1234), "1,234");
+  assert.equal(measureText("days", 5.1), "5.1 days");
+  const page = formatScreen({ total: 60, offset: 10, nextOffset: 11, sortedBy: "marketCap", direction: "desc", results: [STOCK] }, META);
+  assert.match(page, /EPAC  Enerpac Tool Group Corp\. \(Technology\)\n    marketCap \$1\.72B  shortVolumePercent 70\.46%  netIncome -\n/);
+  assert.match(page, /11 to 11 of 60, sorted by marketCap desc\. Next page: --from 11\nAs of: marketCap 2026-12-22, shortVolume 2026-12-21$/);
+  assert.match(formatScreen({ total: 0, results: [] }, META), /No stock meets/);
+  assert.match(formatStocks({ results: [STOCK], notFound: ["ZZZZ"] }, META), /  Short selling\n    shortVolumePercent  70\.46%  2026-12-21\n[\s\S]*Not found: ZZZZ$/);
+  assert.match(formatFilters(META), /Latest: 2026-12-22\.[\s\S]*Exchanges  NASDAQ, NYSE$/);
 });

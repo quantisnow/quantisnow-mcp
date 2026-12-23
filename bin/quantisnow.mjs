@@ -18,6 +18,8 @@ import {
   KEY_RE,
   MCP_CLIENTS,
   MCP_URL,
+  SCREENER_SERVER,
+  SEC_SERVER,
   bold,
   configPath,
   congressQuery,
@@ -26,16 +28,21 @@ import {
   eventsQuery,
   filingsQuery,
   financialsQuery,
+  formatFilters,
   formatResults,
+  formatScreen,
+  formatStocks,
   holdersQuery,
   httpEntry,
   insidersQuery,
   intFlag,
   maskKey,
+  measureNames,
   mergeConfig,
   parseArgs,
   parseMcpBody,
   red,
+  screenArgs,
   stdioEntry,
 } from "../src/lib.mjs";
 
@@ -185,6 +192,12 @@ ${bold("Search", tty)}
   congress NVDA                             House members' trades (--min 50k)
   query <dataset> "<lucene>"                Any dataset, any query (see: quantisnow datasets)
 
+${bold("Stock screener", tty)}
+  screen marketCap:..2b shortVolumePercent:60..   Stocks that meet every filter (--sector, --exchange, --sort, --columns)
+  screen filters                            Every filter, what it means and how fresh it is (free, never counts as a call)
+  stock NVDA AMD                            The same figures for tickers you name (--columns peRatio,revenue)
+  mcp install claude-code --screener        Plug the screener into an AI tool, next to the SEC server or without it
+
 ${bold("Terminal", tty)}
   terminal                                  Live market screen: news wires, story reader, quotes, charts, movers, halts (signs in through your browser)
   terminal --dump --cols 160 --rows 45      Print one frame as text (add --color to keep colors)
@@ -201,7 +214,7 @@ ${bold("Account", tty)}
   whoami | logout
 
 ${bold("Options", tty)}
-  -n, --size <n>     Results (default 10, max 50)
+  -n, --size <n>     Results (default 10, max 50, or 100 for screen)
   -j, --json         Raw JSON, for piping into jq
   --key <qs_...>     Use this key (or set QUANTISNOW_API_KEY)
   --no-links         Hide links under each row
@@ -407,6 +420,69 @@ async function shortcut(name, flags, pos) {
   await run(flags, path, { ...body, size: size(flags) });
 }
 
+// ---- Screener ----
+
+// Calls one tool of the hosted screener MCP server and returns its structured result.
+async function screenerTool(key, name, args = {}, retried = false) {
+  let res, text;
+  try {
+    res = await fetch(SCREENER_SERVER.url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json", accept: "application/json, text/event-stream", "user-agent": UA },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    });
+    text = await res.text();
+  } catch (err) {
+    fail(`Couldn't reach ${SCREENER_SERVER.url}: ${err.message}`);
+  }
+  if (res.status === 401) {
+    const fresh = !retried && !KEY_RE.test(key) ? await oauthToken(true) : null;
+    if (fresh) return screenerTool(fresh, name, args, true);
+    fail("Your key or sign-in wasn't accepted.\nRun npx quantisnow login to sign in again.");
+  }
+  let msg;
+  try {
+    msg = parseMcpBody(res.headers.get("content-type"), text)[0];
+  } catch {
+    /* not JSON */
+  }
+  if (!res.ok || !msg || msg.error) fail(msg?.error?.message ?? `HTTP ${res.status}`);
+  if (msg.result?.isError || !msg.result?.structuredContent) fail(msg.result?.content?.[0]?.text ?? "The screener sent back nothing.");
+  return msg.result.structuredContent;
+}
+
+const printJson = (value) => void process.stdout.write(JSON.stringify(value, null, 2) + "\n");
+const view = (flags) => ({ color: tty, links: !flags.noLinks });
+
+// quantisnow screen marketCap:..2b shortVolumePercent:60.. --sector Technology
+// quantisnow screen filters
+async function screen(flags, pos) {
+  const listing = pos[0] === "filters";
+  if (!listing && !pos.length && !flags.sector && !flags.exchange) {
+    fail("Add a filter, for example: quantisnow screen marketCap:300m..2b shortVolumePercent:60.. --sector Technology\nEvery filter: quantisnow screen filters");
+  }
+  const key = await needKey(flags);
+  const meta = await screenerTool(key, "list_screener_filters");
+  if (listing) return flags.json ? printJson(meta) : void process.stdout.write(formatFilters(meta, view(flags)) + "\n");
+  const args = screenArgs({ ...flags, filters: pos, limit: intFlag(flags.size, 10, 1, 100), offset: intFlag(flags.from, 0, 0) }, meta);
+  if (flags.showQuery) process.stderr.write(dim(`screen_stocks  ${JSON.stringify(args)}\n`, process.stderr.isTTY));
+  const out = await screenerTool(key, "screen_stocks", args);
+  if (flags.json) return printJson(out);
+  process.stdout.write(formatScreen(out, meta, view(flags)) + "\n");
+}
+
+// quantisnow stock NVDA AMD
+async function stock(flags, pos) {
+  const tickers = pos.flatMap((p) => p.split(",")).map((t) => t.trim()).filter(Boolean);
+  if (!tickers.length) fail("Which stock? For example: quantisnow stock NVDA AMD");
+  const key = await needKey(flags);
+  const meta = await screenerTool(key, "list_screener_filters");
+  const measures = measureNames(flags.columns, meta);
+  const out = await screenerTool(key, "get_stock_measures", { tickers, ...(measures.length ? { measures } : {}) });
+  if (flags.json) return printJson(out);
+  process.stdout.write(formatStocks(out, meta, view(flags)) + "\n");
+}
+
 // ---- Data feeds ----
 
 function fmtValue(v) {
@@ -557,6 +633,7 @@ async function terminal(flags) {
 // without a key comes back as an error that says how to sign in. The key is
 // read for every message, so signing in later works without a restart.
 async function mcpBridge(flags) {
+  const { url } = flags.screener ? SCREENER_SERVER : SEC_SERVER;
   const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   let protocol = null;
@@ -572,7 +649,7 @@ async function mcpBridge(flags) {
     queue = queue.then(async () => {
       try {
         const key = await credential(flags);
-        const res = await fetch(MCP_URL, {
+        const res = await fetch(url, {
           method: "POST",
           headers: {
             ...(key ? { authorization: `Bearer ${key}` } : {}),
@@ -617,23 +694,25 @@ function which(bin) {
 
 async function mcpInstall(flags, pos) {
   const client = pos[0];
+  const server = flags.screener ? SCREENER_SERVER : SEC_SERVER;
+  const { name, url } = server;
   if (!MCP_CLIENTS.includes(client)) {
-    fail(`Which client? npx quantisnow mcp install <${MCP_CLIENTS.join("|")}>\nOr add ${MCP_URL} with the header "Authorization: Bearer <key>" to any MCP client.`);
+    fail(`Which client? npx quantisnow mcp install <${MCP_CLIENTS.join("|")}>${flags.screener ? " --screener" : ""}\nOr add ${url} with the header "Authorization: Bearer <key>" to any MCP client.`);
   }
   const oauth = usingOAuth(flags) || flags.oauth;
   const key = oauth ? null : await needKey(flags);
   const say = (s) => process.stderr.write(s + "\n");
 
   if (client === "claude-code") {
-    const args = ["mcp", "add", "--transport", "http", "--scope", flags.scope ?? "user", "quantisnow", MCP_URL, ...(key ? ["--header", `Authorization: Bearer ${key}`] : [])];
+    const args = ["mcp", "add", "--transport", "http", "--scope", flags.scope ?? "user", name, url, ...(key ? ["--header", `Authorization: Bearer ${key}`] : [])];
     if (which("claude") && !flags.print) {
       try {
-        execFileSync("claude", ["mcp", "remove", "--scope", flags.scope ?? "user", "quantisnow"], { stdio: "ignore" });
+        execFileSync("claude", ["mcp", "remove", "--scope", flags.scope ?? "user", name], { stdio: "ignore" });
       } catch {
         /* not there yet */
       }
       execFileSync("claude", args, { stdio: "inherit" });
-      say(`\nDone. Start claude${key ? "" : ", run /mcp and sign in to quantisnow,"} then ask: "Which insiders bought more than $1M of stock this week?"`);
+      say(`\nDone. Start claude${key ? "" : `, run /mcp and sign in to ${name},`} then ask: "${flags.screener ? "Which tech stocks under $2 billion had over 60% short volume?" : "Which insiders bought more than $1M of stock this week?"}"`);
     } else {
       say(`Run this:\n\n  claude ${args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ")}\n`);
     }
@@ -642,22 +721,22 @@ async function mcpInstall(flags, pos) {
 
   if (client === "codex") {
     const path = join(homedir(), ".codex", "config.toml");
-    const block = `\n[mcp_servers.quantisnow]\ncommand = "npx"\nargs = ["-y", "quantisnow", "mcp"]\n${key ? `env = { QUANTISNOW_API_KEY = "${key}" }\n` : ""}`;
+    const block = `\n[mcp_servers.${name}]\ncommand = "npx"\nargs = [${server.args.map((a) => JSON.stringify(a)).join(", ")}]\n${key ? `env = { QUANTISNOW_API_KEY = "${key}" }\n` : ""}`;
     const have = existsSync(path) ? readFileSync(path, "utf8") : "";
-    if (have.includes("[mcp_servers.quantisnow]")) return say(`${path} already has a quantisnow server. Edit it there to change the key.`);
+    if (have.includes(`[mcp_servers.${name}]`)) return say(`${path} already has a ${name} server. Edit it there to change the key.`);
     if (flags.print) return say(`Add to ${path}:\n${block}`);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, have + block);
-    return say(`Added quantisnow to ${path}. Restart Codex.`);
+    return say(`Added ${name} to ${path}. Restart Codex.`);
   }
 
   if (client === "vscode") {
-    const entry = { name: "quantisnow", ...httpEntry(key) };
+    const entry = { name, ...httpEntry(key, server) };
     if (which("code") && !flags.print) {
       execFileSync("code", ["--add-mcp", JSON.stringify(entry)], { stdio: "inherit" });
-      return say("Added quantisnow to VS Code. Open Copilot Chat in Agent mode and ask about any SEC filing.");
+      return say(`Added ${name} to VS Code. Open Copilot Chat in Agent mode and ask ${flags.screener ? "it to screen stocks" : "about any SEC filing"}.`);
     }
-    return say(`Add to .vscode/mcp.json under "servers":\n\n${JSON.stringify({ servers: { quantisnow: httpEntry(key) } }, null, 2)}\n`);
+    return say(`Add to .vscode/mcp.json under "servers":\n\n${JSON.stringify({ servers: { [name]: httpEntry(key, server) } }, null, 2)}\n`);
   }
 
   const path = configPath(client, { home: homedir(), appData: process.env.APPDATA ?? "" });
@@ -666,22 +745,22 @@ async function mcpInstall(flags, pos) {
     try {
       existing = JSON.parse(readFileSync(path, "utf8") || "{}");
     } catch {
-      fail(`${path} isn't valid JSON, so it was left alone. Fix it, or add this under "mcpServers":\n${JSON.stringify({ quantisnow: client === "claude-desktop" ? stdioEntry(key) : httpEntry(key) }, null, 2)}`);
+      fail(`${path} isn't valid JSON, so it was left alone. Fix it, or add this under "mcpServers":\n${JSON.stringify({ [name]: client === "claude-desktop" ? stdioEntry(key, server) : httpEntry(key, server) }, null, 2)}`);
     }
   }
-  const next = mergeConfig(client, existing, key);
+  const next = mergeConfig(client, existing, key, server);
   if (flags.print) return say(`${path}:\n\n${JSON.stringify(next, null, 2)}`);
   mkdirSync(dirname(path), { recursive: true });
   if (existsSync(path)) writeFileSync(`${path}.bak`, readFileSync(path));
   writeFileSync(path, JSON.stringify(next, null, 2) + "\n");
   const names = { "claude-desktop": "Claude Desktop", cursor: "Cursor", windsurf: "Windsurf", gemini: "Gemini CLI" };
-  say(`Added quantisnow to ${path}${existsSync(`${path}.bak`) ? ` (old file kept as ${path}.bak)` : ""}.`);
-  say(`Restart ${names[client]} and ask: "Show me 8-Ks filed this week where a CFO resigned."`);
+  say(`Added ${name} to ${path}${existsSync(`${path}.bak`) ? ` (old file kept as ${path}.bak)` : ""}.`);
+  say(`Restart ${names[client]} and ask: "${flags.screener ? "Which stocks have more than 20% of their shares sold short?" : "Show me 8-Ks filed this week where a CFO resigned."}"`);
 }
 
 // ---- Main ----
 
-const BOOLS = ["follow", "json", "help", "sells", "all", "annual", "newest", "print", "noLinks", "noBrowser", "showQuery", "form144", "version", "paste", "oauth", "dump", "color"];
+const BOOLS = ["follow", "json", "help", "sells", "all", "annual", "newest", "print", "noLinks", "noBrowser", "showQuery", "form144", "version", "paste", "oauth", "dump", "color", "screener", "includeThin"];
 
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
@@ -724,6 +803,12 @@ async function main() {
     case "financials":
     case "congress":
       return shortcut(cmd, flags, pos);
+    case "screen":
+    case "screener":
+      return screen(flags, pos);
+    case "stock":
+    case "stocks":
+      return stock(flags, pos);
     case "terminal":
     case "term":
       return terminal(flags);
@@ -732,7 +817,7 @@ async function main() {
       return feeds(flags, pos);
     case "mcp":
       if (pos[0] === "install" || pos[0] === "add") return mcpInstall(flags, pos.slice(1));
-      if (pos[0] === "url") return void process.stdout.write(`${MCP_URL}\n`);
+      if (pos[0] === "url") return void process.stdout.write(`${flags.screener ? SCREENER_SERVER.url : MCP_URL}\n`);
       return mcpBridge(flags);
     default:
       fail(`Unknown command "${cmd}". Run npx quantisnow help.`);
