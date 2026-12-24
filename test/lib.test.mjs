@@ -3,7 +3,7 @@ import { test } from "node:test";
 import {
   MCP_URL,
   SCREENER_MCP_URL,
-  SCREENER_SERVER,
+  LOGIN_RESOURCE,
   amount,
   configPath,
   eventsQuery,
@@ -143,11 +143,11 @@ const STOCK = {
   url: "https://www.quantisnow.com/company/EPAC",
 };
 
-test("the screener installs next to the SEC server, never over it", () => {
-  const both = mergeConfig("cursor", mergeConfig("cursor", {}, null), "qs_KEY", SCREENER_SERVER);
-  assert.deepEqual(both.mcpServers, { quantisnow: { url: MCP_URL }, "quantisnow-screener": { url: SCREENER_MCP_URL, headers: { Authorization: "Bearer qs_KEY" } } });
-  assert.deepEqual(mergeConfig("claude-desktop", {}, null, SCREENER_SERVER).mcpServers, { "quantisnow-screener": { command: "npx", args: ["-y", "quantisnow@latest", "mcp", "--screener"] } });
-  assert.deepEqual(httpEntry(null, SCREENER_SERVER), { type: "http", url: SCREENER_MCP_URL });
+test("one server, and a sign-in that still opens the REST API", () => {
+  assert.equal(MCP_URL, "https://www.quantisnow.com/mcp");
+  assert.equal(LOGIN_RESOURCE, "https://www.quantisnow.com/api/v1/mcp");
+  assert.equal(SCREENER_MCP_URL, "https://www.quantisnow.com/api/v1/screener/mcp");
+  assert.deepEqual(httpEntry(null), { type: "http", url: MCP_URL });
 });
 
 test("amounts keep decimals and signs", () => {

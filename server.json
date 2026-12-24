@@ -1,9 +1,9 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.quantisnow/sec-edgar-mcp",
-  "title": "Quantisnow SEC EDGAR",
-  "description": "Live SEC EDGAR full-text search with matched passages, Form 4 insider trades, 13F, 8-K, XBRL.",
-  "websiteUrl": "https://www.quantisnow.com/sec-api/mcp",
+  "title": "Quantisnow",
+  "description": "US stocks: news, prices, SEC EDGAR full-text search, insider trades, 13F, XBRL, stock screener.",
+  "websiteUrl": "https://www.quantisnow.com/docs/mcp-server",
   "icons": [
     {
       "src": "https://raw.githubusercontent.com/quantisnow/quantisnow-mcp/main/icon.png",
@@ -21,7 +21,7 @@
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://www.quantisnow.com/api/v1/mcp"
+      "url": "https://www.quantisnow.com/mcp"
     }
   ],
   "packages": [

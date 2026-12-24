@@ -4,7 +4,13 @@
 
 export const SITE = process.env.QUANTISNOW_SITE || "https://www.quantisnow.com";
 export const API = `${SITE}/api/v1`;
-export const MCP_URL = `${API}/mcp`;
+// The one MCP server.
+export const MCP_URL = `${SITE}/mcp`;
+// What `login` signs in for: a token for this address opens the REST API as well
+// as the filings, screener and feeds on MCP_URL.
+export const LOGIN_RESOURCE = `${API}/mcp`;
+// The older address with only the screener, for `quantisnow mcp --screener`
+// commands already in people's configs.
 export const SCREENER_MCP_URL = `${API}/screener/mcp`;
 export const KEYS_URL = `${SITE}/sec-api/keys`;
 export const KEY_RE = /^qs_[0-9A-Za-z]{40}$/;
@@ -402,23 +408,20 @@ export function parseMcpBody(contentType, body) {
 
 export const MCP_CLIENTS = ["claude-desktop", "claude-code", "cursor", "vscode", "windsurf", "codex", "gemini"];
 
-// The hosted servers. `name` is what a client's config calls it. The screener's
-// local command asks for @latest: a copy of this package that npx cached before
-// --screener existed would ignore the flag and start the SEC server instead.
-export const SEC_SERVER = { name: "quantisnow", url: MCP_URL, args: ["-y", "quantisnow", "mcp"] };
-export const SCREENER_SERVER = { name: "quantisnow-screener", url: SCREENER_MCP_URL, args: ["-y", "quantisnow@latest", "mcp", "--screener"] };
+// The hosted server. `name` is what a client's config calls it.
+export const SERVER = { name: "quantisnow", url: MCP_URL, args: ["-y", "quantisnow", "mcp"] };
 
 // Without a key the client gets the bare URL and runs the OAuth sign-in itself.
 const auth = (key) => (key ? { headers: { Authorization: `Bearer ${key}` } } : {});
 
 // The server entry for clients that speak remote HTTP.
-export function httpEntry(key, server = SEC_SERVER) {
+export function httpEntry(key, server = SERVER) {
   return { type: "http", url: server.url, ...auth(key) };
 }
 
 // The server entry for clients that only start local commands. Without a key
 // the bridge uses the CLI's saved sign-in.
-export function stdioEntry(key, server = SEC_SERVER) {
+export function stdioEntry(key, server = SERVER) {
   return { command: "npx", args: [...server.args], ...(key ? { env: { QUANTISNOW_API_KEY: key } } : {}) };
 }
 
@@ -442,7 +445,7 @@ export function configPath(client, { platform = process.platform, home = "", app
 }
 
 // Adds (or replaces) one of our servers in a client's config object.
-export function mergeConfig(client, existing, key, server = SEC_SERVER) {
+export function mergeConfig(client, existing, key, server = SERVER) {
   const cfg = existing && typeof existing === "object" ? structuredClone(existing) : {};
   cfg.mcpServers = cfg.mcpServers && typeof cfg.mcpServers === "object" ? cfg.mcpServers : {};
   if (client === "claude-desktop") cfg.mcpServers[server.name] = stdioEntry(key, server);

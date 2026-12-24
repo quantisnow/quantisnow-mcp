@@ -18,8 +18,9 @@ import {
   KEY_RE,
   MCP_CLIENTS,
   MCP_URL,
-  SCREENER_SERVER,
-  SEC_SERVER,
+  SCREENER_MCP_URL,
+  LOGIN_RESOURCE,
+  SERVER,
   bold,
   configPath,
   congressQuery,
@@ -196,7 +197,6 @@ ${bold("Stock screener", tty)}
   screen marketCap:..2b shortVolumePercent:60..   Stocks that meet every filter (--sector, --exchange, --sort, --columns)
   screen filters                            Every filter, what it means and how fresh it is (free, never counts as a call)
   stock NVDA AMD                            The same figures for tickers you name (--columns peRatio,revenue)
-  mcp install claude-code --screener        Plug the screener into an AI tool, next to the SEC server or without it
 
 ${bold("Terminal", tty)}
   terminal                                  Live market screen: news wires, story reader, quotes, charts, movers, halts (signs in through your browser)
@@ -264,7 +264,7 @@ async function login(flags, { keepKey = false, quiet = false } = {}) {
     server.close();
     fail("Couldn't start the sign-in. Try npx quantisnow login --paste to paste a key instead.");
   }
-  const url = `${SITE}/oauth/authorize?${new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: redirectUri, state, scope: "mcp", code_challenge: challenge, code_challenge_method: "S256", resource: MCP_URL })}`;
+  const url = `${SITE}/oauth/authorize?${new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: redirectUri, state, scope: "mcp", code_challenge: challenge, code_challenge_method: "S256", resource: LOGIN_RESOURCE })}`;
   const err = process.stderr.isTTY;
   process.stderr.write(`\nOpening your browser to sign in to Quantisnow.\nIf it doesn't open, go to:\n${cyan(url, err)}\n\n`);
   if (!flags.noBrowser) openUrl(url);
@@ -285,7 +285,7 @@ async function login(flags, { keepKey = false, quiet = false } = {}) {
   const t = await fetch(`${SITE}/api/oauth/token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": UA },
-    body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirectUri, client_id: reg.client_id, code_verifier: verifier, resource: MCP_URL }),
+    body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirectUri, client_id: reg.client_id, code_verifier: verifier, resource: LOGIN_RESOURCE }),
   }).then((r) => r.json()).catch(() => null);
   if (!t?.access_token) fail(`Sign-in failed${t?.error_description ? `: ${t.error_description}` : ""}.`);
   const cfg = readConfig();
@@ -426,14 +426,14 @@ async function shortcut(name, flags, pos) {
 async function screenerTool(key, name, args = {}, retried = false) {
   let res, text;
   try {
-    res = await fetch(SCREENER_SERVER.url, {
+    res = await fetch(SCREENER_MCP_URL, {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json", accept: "application/json, text/event-stream", "user-agent": UA },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
     });
     text = await res.text();
   } catch (err) {
-    fail(`Couldn't reach ${SCREENER_SERVER.url}: ${err.message}`);
+    fail(`Couldn't reach ${SCREENER_MCP_URL}: ${err.message}`);
   }
   if (res.status === 401) {
     const fresh = !retried && !KEY_RE.test(key) ? await oauthToken(true) : null;
@@ -633,7 +633,7 @@ async function terminal(flags) {
 // without a key comes back as an error that says how to sign in. The key is
 // read for every message, so signing in later works without a restart.
 async function mcpBridge(flags) {
-  const { url } = flags.screener ? SCREENER_SERVER : SEC_SERVER;
+  const url = flags.screener ? SCREENER_MCP_URL : MCP_URL;
   const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   let protocol = null;
@@ -694,7 +694,9 @@ function which(bin) {
 
 async function mcpInstall(flags, pos) {
   const client = pos[0];
-  const server = flags.screener ? SCREENER_SERVER : SEC_SERVER;
+  // --screener used to add a second server. The one server has the screener, so
+  // the flag only changes the example question.
+  const server = SERVER;
   const { name, url } = server;
   if (!MCP_CLIENTS.includes(client)) {
     fail(`Which client? npx quantisnow mcp install <${MCP_CLIENTS.join("|")}>${flags.screener ? " --screener" : ""}\nOr add ${url} with the header "Authorization: Bearer <key>" to any MCP client.`);
@@ -817,7 +819,7 @@ async function main() {
       return feeds(flags, pos);
     case "mcp":
       if (pos[0] === "install" || pos[0] === "add") return mcpInstall(flags, pos.slice(1));
-      if (pos[0] === "url") return void process.stdout.write(`${flags.screener ? SCREENER_SERVER.url : MCP_URL}\n`);
+      if (pos[0] === "url") return void process.stdout.write(`${flags.screener ? SCREENER_MCP_URL : MCP_URL}\n`);
       return mcpBridge(flags);
     default:
       fail(`Unknown command "${cmd}". Run npx quantisnow help.`);

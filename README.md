@@ -9,7 +9,7 @@ A hosted MCP server and API for live SEC EDGAR full-text search. Claude, ChatGPT
 There is nothing to run or host: the server lives at
 
 ```
-https://www.quantisnow.com/api/v1/mcp
+https://www.quantisnow.com/mcp
 ```
 
 and signs you in through your MCP client's own browser flow (OAuth), or takes an API key.
@@ -19,7 +19,7 @@ and signs you in through your MCP client's own browser flow (OAuth), or takes an
 Claude Code:
 
 ```bash
-claude mcp add --transport http quantisnow https://www.quantisnow.com/api/v1/mcp
+claude mcp add --transport http quantisnow https://www.quantisnow.com/mcp
 ```
 
 Claude.ai and Claude Desktop: Settings, Connectors, Add custom connector, and paste the URL above.
@@ -30,7 +30,7 @@ Any client that takes a JSON config (Cursor, VS Code, Windsurf):
 {
   "mcpServers": {
     "quantisnow": {
-      "url": "https://www.quantisnow.com/api/v1/mcp"
+      "url": "https://www.quantisnow.com/mcp"
     }
   }
 }
@@ -52,22 +52,9 @@ Add `--print` to see the change without writing it. For clients that only start 
 
 Signing up is free and needs no card.
 
-### Stock screener server
+Sign in through the browser and the assistant gets all of Quantisnow: news, prices, company pages, financials, insiders, funds, Congress, rankings, research and your own alerts, plus the tools below. An API key, or `npx quantisnow login`, opens the tools below. The [full tool list](https://www.quantisnow.com/docs/mcp-server) is in the docs.
 
-The stock screener is a second hosted server, separate from the SEC one, so you can add either or both:
-
-```
-https://www.quantisnow.com/api/v1/screener/mcp
-```
-
-Add `--screener` to any of the install commands. It goes in as `quantisnow-screener` and leaves a `quantisnow` server you already have alone:
-
-```bash
-npx quantisnow mcp install claude-code --screener
-npx quantisnow mcp install cursor --screener
-```
-
-`npx quantisnow mcp --screener` is the stdio version. It takes the same sign-in, keys and plans as the SEC server. Tools: `screen_stocks`, `get_stock_measures` and `list_screener_filters`. Docs: [quantisnow.com/sec-api/screener-mcp](https://www.quantisnow.com/sec-api/screener-mcp).
+If you added `https://www.quantisnow.com/api/v1/mcp` or the separate `quantisnow-screener` server before, they keep working.
 
 This repo is also a Cursor plugin: `.cursor-plugin/plugin.json` is the manifest and `mcp.json` points Cursor at the hosted server above.
 
@@ -78,6 +65,9 @@ This repo is also a Cursor plugin: `.cursor-plugin/plugin.json` is the manifest 
 | `search` | Query a dataset with Lucene-style syntax: `ticker:NVDA AND formType:4`, ranges like `filedAt:[2026-01-01 TO 2026-03-31]`, comparisons like `field:>1000000`. |
 | `full_text_search` | Words and "quoted phrases" inside filing text and exhibits, with the same field filters. |
 | `describe_dataset` | The fields, types and example queries for one dataset. |
+| `screen_stocks` | US stocks that meet every filter you give: size, short selling, financials, valuation, insider trades and fund holdings. |
+| `get_stock_measures` | The same figures for tickers you name. |
+| `list_screener_filters` | Every filter, its unit and how fresh it is. |
 | `list_data_feeds` | Every data feed: river levels, power prices, prediction market books, fund flows and more. |
 | `data_feed_latest` | The newest record for each key in a feed. |
 | `data_feed_series` | One key over the last 1 to 30 days. |
