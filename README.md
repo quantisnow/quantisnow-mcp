@@ -52,7 +52,7 @@ Add `--print` to see the change without writing it. For clients that only start 
 
 Signing up is free and needs no card.
 
-Sign in through the browser and the assistant gets all of Quantisnow: news, prices, company pages, financials, insiders, funds, Congress, rankings, research and your own alerts, plus the tools below. An API key, or `npx quantisnow login`, opens the tools below. The [full tool list](https://www.quantisnow.com/docs/mcp-server) is in the docs.
+Sign in through the browser and the assistant gets all of Quantisnow: news, prices, company pages, financials, insiders, funds, Congress, rankings, research and your own alerts, plus the tools below. An API key, or `npx quantisnow login`, opens everything except your follows and alerts. The [full tool list](https://www.quantisnow.com/docs/mcp-server) is in the docs.
 
 If you added `https://www.quantisnow.com/api/v1/mcp` or the separate `quantisnow-screener` server before, they keep working.
 
@@ -178,7 +178,16 @@ The sign-in or key is saved to `~/.config/quantisnow/config.json` with permissio
 
 ## REST API and docs
 
-The same datasets are a REST API at `https://www.quantisnow.com/api/v1`. API reference, query syntax, one page per SEC form and guides: [quantisnow.com/sec-api](https://www.quantisnow.com/sec-api). MCP setup for each client: [quantisnow.com/sec-api/mcp](https://www.quantisnow.com/sec-api/mcp). Every docs page also has a Markdown version at the same URL plus `.md`.
+The same datasets are a REST API at `https://www.quantisnow.com/api/v1`. Every MCP tool that reads data is there too, at `/api/v1/tools/` and the tool's name, with the same arguments:
+
+```bash
+curl https://www.quantisnow.com/api/v1/tools/get_earnings \
+  -H "Authorization: Bearer $QUANTISNOW_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"ticker": "MU"}'
+```
+
+[/api/v1/tools](https://www.quantisnow.com/api/v1/tools) lists them. API reference, query syntax, one page per SEC form and guides: [quantisnow.com/sec-api](https://www.quantisnow.com/sec-api). MCP setup for each client: [quantisnow.com/sec-api/mcp](https://www.quantisnow.com/sec-api/mcp). Every docs page also has a Markdown version at the same URL plus `.md`.
 
 Quantisnow is not affiliated with or endorsed by the U.S. Securities and Exchange Commission. EDGAR is the SEC's filing system; the filings themselves are public records.
 
